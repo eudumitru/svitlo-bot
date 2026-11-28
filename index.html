@@ -242,6 +242,34 @@ if (!S.langSet) S.lang = null;   // язык, выбранный автомат�
   }
   if (qs.get("embed")) document.body.classList.add("embed");
 })();
+
+// ---------- embed: сообщать родителю (HA) свою высоту, чтобы рамка была по содержимому, без пустоты ----------
+if (document.body.classList.contains("embed") && window.parent !== window) {
+  let lastH = 0;
+  const postH = () => {
+    const wrap = document.querySelector(".wrap");
+    if (!wrap) return;
+    const cs = getComputedStyle(document.body);
+    let h = Math.ceil(wrap.getBoundingClientRect().height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom));
+    const panel = document.querySelector(".sheet.open .panel");   // открыты настройки — не меньше их высоты
+    if (panel) h = Math.max(h, Math.ceil(panel.scrollHeight) + 20);
+    if (Math.abs(h - lastH) < 2) return;
+    lastH = h;
+    try { window.parent.postMessage({ type: "svitlo-height", h }, "*"); } catch (e) {}
+  };
+  const ro = window.ResizeObserver ? new ResizeObserver(postH) : null;
+  const hook = () => {
+    const wrap = document.querySelector(".wrap");
+    if (ro && wrap) ro.observe(wrap);
+    const sheet = document.getElementById("sheet");
+    if (sheet && window.MutationObserver) new MutationObserver(() => setTimeout(postH, 30)).observe(sheet, { attributes: true, attributeFilter: ["class"] });
+    postH();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hook); else hook();
+  window.addEventListener("load", postH);
+  window.addEventListener("message", (e) => { if (e.data && e.data.type === "svitlo-height?") { lastH = 0; postH(); } });
+  setInterval(() => { lastH = 0; postH(); }, 3000);   // повтор: HA мог перерисовать рамку
+}
 const L = () => T[S.lang];
 
 // ---------- theme ----------
