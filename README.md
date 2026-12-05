@@ -20,7 +20,7 @@
 
 ## Звідки дані
 
-Відкрите дзеркало графіків ДТЕК [Baskerville42/outage-data-ua](https://github.com/Baskerville42/outage-data-ua) (оновлюється кожні кілька хвилин). Застосунок — один статичний `index.html`, без сервера, без збору даних.
+Відкрите дзеркало графіків ДТЕК [uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua) (оновлюється кожні кілька хвилин). Застосунок — один статичний `index.html`, без сервера, без збору даних.
 
 ## Telegram-бот
 

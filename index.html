@@ -146,7 +146,7 @@ body.embed header .iconbtn#share,body.embed footer .disc{display:none}
 
   <footer>
     <div id="upd"></div>
-    <div class="disc"><span data-t="disclaimer"></span> · <a href="https://github.com/Baskerville42/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a></div>
+    <div class="disc"><span data-t="disclaimer"></span> · <a href="https://github.com/uapowerguardkit/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a></div>
   </footer>
 </div>
 
@@ -165,7 +165,8 @@ body.embed header .iconbtn#share,body.embed footer .disc{display:none}
 <script>
 "use strict";
 const TZ = "Europe/Kyiv";
-const MIRROR = "Baskerville42/outage-data-ua";
+// зеркало переехало 12.2026: Baskerville42 → uapowerguardkit; старое — запасным
+const MIRRORS = ["uapowerguardkit/outage-data-ua", "osinniy/outage-data-ua-clean", "Baskerville42/outage-data-ua"];
 const REGIONS = {
   "odesa":       {uk:"Одещина",          ru:"Одесская обл.",         en:"Odesa region"},
   "kyiv":        {uk:"Київ",             ru:"Киев",                  en:"Kyiv"},
@@ -348,7 +349,7 @@ function takeHaSch(str){
   const key = str;
   if (HA_SCH && HA_SCH.key === key) return;
   HA_SCH = {days, src: upd[0] || "HA", upd: upd[1] || "", key};
-  try { if (RAW) render(); } catch(e) {}
+  try { if (!RAW && haSchApplies()) RAW = {}; if (RAW) render(); } catch(e) {}   // зеркало недоступно — рисуем по графику из HA
 }
 const haSchApplies = () => S.region === "odesa" && S.queue === "2.2";
 window.__svitloLive = d => {
@@ -401,11 +402,9 @@ let RAW = null, OFFLINE = false, CHECKED = null, view = {tab:"today", day:null},
 
 async function fetchRegion(region){
   const bust = Math.floor(Date.now()/60000);
-  const urls = [
-    `https://raw.githubusercontent.com/${MIRROR}/main/data/${region}.json?t=${bust}`,
-    `https://api.github.com/repos/${MIRROR}/contents/data/${region}.json`,
-    `https://cdn.jsdelivr.net/gh/${MIRROR}@main/data/${region}.json`
-  ];
+  const urls = [];
+  for (const MIRROR of MIRRORS) urls.push(`https://raw.githubusercontent.com/${MIRROR}/main/data/${region}.json?t=${bust}`);
+  for (const MIRROR of MIRRORS) urls.push(`https://cdn.jsdelivr.net/gh/${MIRROR}@main/data/${region}.json`, `https://api.github.com/repos/${MIRROR}/contents/data/${region}.json`);
   for (const u of urls) {
     try {
       const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
@@ -706,7 +705,7 @@ $("#share").onclick = async () => {
 async function reload(){
   pollLive(true);   // свежий график из HA — сразу, не дожидаясь зеркала
   const r = await fetchRegion(S.region);
-  RAW = r.data; OFFLINE = r.offline; if (!r.offline) CHECKED = new Date();
+  RAW = r.data || RAW || (HA_SCH && haSchApplies() ? {} : null); OFFLINE = r.offline; if (!r.offline) CHECKED = new Date();
   render();
 }
 
