@@ -1,0 +1,106 @@
+# Внешняя проверка Home Assistant (снаружи, через Cloudflare).
+# Раз в 5 минут открывает /manifest.json. Если HA не отвечает 2 проверки подряд —
+# сообщение «🔴 HA недоступен» в Телеграм; когда снова отвечает — «🟢 HA снова доступен».
+# Секреты: HA_URL, TG_TOKEN, TG_CHAT. Состояние хранится в кэше Actions.
+name: HA heartbeat
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Прислать тестовое сообщение"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # только для keepalive-коммита раз в 45 дней
+  actions: write    # сохранение состояния в кэш
+
+concurrency:
+  group: ha-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Восстановить состояние
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: ha-state-${{ github.run_id }}
+          restore-keys: ha-state-
+
+      - name: Проверка HA
+        env:
+          HA_URL: ${{ secrets.HA_URL }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          TEST: ${{ inputs.test }}
+        run: |
+          mkdir -p state
+          fails=$(cat state/fails 2>/dev/null || echo 0)
+          down=$(cat state/down 2>/dev/null || echo 0)
+          since=$(cat state/since 2>/dev/null || echo "")
+          now=$(TZ=Europe/Kyiv date '+%d.%m %H:%M')
+
+          tg() { curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+                   --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1"; }
+
+          ok=0
+          for i in 1 2 3; do
+            if curl -fsS --max-time 20 "${HA_URL}/manifest.json" | grep -q '"name"'; then ok=1; break; fi
+            sleep 15
+          done
+
+          if [ "$TEST" = "true" ]; then
+            tg "🧪 Тест внешней проверки HA: сейчас HA $( [ $ok = 1 ] && echo 'доступен ✅' || echo 'НЕ отвечает ❌' ) ($now)"
+          fi
+
+          if [ $ok = 1 ]; then
+            echo "HA OK"
+            if [ "$down" = 1 ]; then tg "🟢 Home Assistant снова доступен снаружи ($now). Не было связи с $since."; fi
+            echo 0 > state/fails; echo 0 > state/down; : > state/since
+          else
+            fails=$((fails+1)); echo "HA FAIL #$fails"
+            [ -z "$since" ] && since=$now
+            if [ $fails -ge 2 ] && [ "$down" != 1 ]; then
+              tg "🔴 Home Assistant не отвечает снаружи с $since (проверка GitHub). Возможно: нет света/интернета дома, завис HA или Cloudflare."
+              down=1
+            fi
+            echo $fails > state/fails; echo $down > state/down; echo "$since" > state/since
+          fi
+
+      - name: Сохранить состояние
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: ha-state-${{ github.run_id }}
+
+      - name: Удалить старые копии состояния
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --key ha-state- --sort created_at --order desc --limit 100 --json id -q '.[5:][].id' \
+            | xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY" || true
+
+      # GitHub выключает расписание, если в репозитории 60 дней нет коммитов.
+      - name: Keepalive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/commits?per_page=1" -q '.[0].commit.committer.date')
+          age=$(( ( $(date +%s) - $(date -d "$last" +%s) ) / 86400 ))
+          echo "Последний коммит $age дн. назад"
+          if [ $age -ge 45 ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" -q .object.sha)
+            tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" -q .tree.sha)
+            new=$(gh api "repos/$GITHUB_REPOSITORY/git/commits" -f message="keepalive: расписание проверки HA" -f tree="$tree" -f "parents[]=$sha" -q .sha)
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$new" >/dev/null
+          fi
