@@ -13,6 +13,10 @@ on:
         description: "Прислать тестовое сообщение"
         type: boolean
         default: false
+      fake_down:
+        description: "Имитировать недоступность HA (для теста)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # только для keepalive-коммита раз в 45 дней
@@ -40,6 +44,7 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
           TEST: ${{ inputs.test }}
+          FAKE_DOWN: ${{ inputs.fake_down }}
         run: |
           mkdir -p state
           fails=$(cat state/fails 2>/dev/null || echo 0)
@@ -47,10 +52,11 @@ jobs:
           since=$(cat state/since 2>/dev/null || echo "")
           now=$(TZ=Europe/Kyiv date '+%d.%m %H:%M')
 
-          tg() { curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
-                   --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1"; }
+          tg() { curl -s --max-time 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+                   --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" -w "telegram: %{http_code}\n" -o /dev/null; }
 
           ok=0
+          [ "$FAKE_DOWN" = "true" ] && HA_URL="https://invalid.invalid"
           for i in 1 2 3; do
             if curl -fsS --max-time 20 "${HA_URL}/manifest.json" | grep -q '"name"'; then ok=1; break; fi
             sleep 15
